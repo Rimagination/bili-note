@@ -10,7 +10,15 @@
 
 # Bili Note
 
-Bili Note 是一个面向知识库的 B 站视频与图文笔记工具：完整归档字幕、图文正文、图片与评论，按内容信息量和质量动态控制笔记长度，把 B 站内容整理成可学习、可检索、可追问的 Markdown 笔记。
+**把 B 站课程、视频和图文整理成 Markdown 学习笔记。** 需要回听某句话时，可以从笔记里的出处查回字幕或转写。评论单独归档，便于区分讲者的观点和读者的补充。
+
+**Turn Bilibili lectures and posts into searchable Markdown notes.** Bili Note keeps subtitles, post text and comments alongside the summary so you can check where a claim came from.
+
+[安装与输入示例](#快速使用) · [Skill instructions](SKILL.md)
+
+> 给这段课程视频做复习笔记。列出三个核心概念和对应时间点，评论里的纠错单独列出。
+
+> Make revision notes from this Bilibili lecture. Give timestamps for three key ideas, list corrections from comments separately and flag any gaps in the subtitles.
 
 它的核心特点是：
 
