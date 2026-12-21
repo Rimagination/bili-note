@@ -8,6 +8,8 @@
   <img alt="License MIT" src="https://img.shields.io/badge/License-MIT-FF6699?style=for-the-badge">
 </p>
 
+<div align="center">
+
 # Bili Note
 
 [简体中文](./README.md) · **English**
@@ -15,6 +17,8 @@
 **Turn Bilibili lectures, videos and posts into searchable Markdown notes.** Trace claims back to subtitles or a transcript. Comments are archived separately so you can tell what the speaker said from what viewers added.
 
 [Quick start](#quick-start) · [Outputs](#outputs) · [Sign-in and privacy](#sign-in-and-privacy) · [Skill instructions](SKILL.md)
+
+</div>
 
 > Make revision notes from this lecture. Give timestamps for three key ideas and list corrections from comments separately.
 

@@ -8,6 +8,8 @@
   <img alt="License MIT" src="https://img.shields.io/badge/License-MIT-FF6699?style=for-the-badge">
 </p>
 
+<div align="center">
+
 # Bili Note
 
 **简体中文** · [English](./README.en.md)
@@ -15,6 +17,8 @@
 **把 B 站课程、视频和图文整理成 Markdown 学习笔记。** 需要回听某句话时，可以从笔记里的出处查回字幕或转写。评论单独归档，便于区分讲者的观点和读者的补充。
 
 [快速使用](#快速使用) · [输出内容](#输出内容) · [登录和隐私](#登录和隐私) · [技能说明](SKILL.md)
+
+</div>
 
 > 给这段课程视频做复习笔记。列出三个核心概念和对应时间点，评论里的纠错单独列出。
 
