@@ -17,9 +17,21 @@ from typing import Any, Callable
 
 
 SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+import asr_utils  # noqa: E402
+from asr_utils import (  # noqa: E402
+    DEFAULT_WHISPER_RECOMMENDATION,
+    RUNTIME_WHISPER_RECOMMENDATIONS,
+    detect_runtime,
+    probe_mlx_whisper,
+    qwen_venv_python_paths,
+    shared_cache_dir,
+)
 
 REQUIRED_SCRIPTS = (
     "run_bili_note.py",
+    "asr_utils.py",
     "extract_bilibili.py",
     "extract_bilibili_opus.py",
     "fetch_browser_ai_subtitles.py",
@@ -40,26 +52,8 @@ ASR_MODULES = {
 }
 
 
-def shared_cache_dir() -> Path:
-    return Path(os.environ.get("RIMAGINATION_NOTE_CACHE", Path.home() / ".cache" / "rimagination-notes")).expanduser()
-
-
-def qwen_venv_python_paths(venv: Path) -> list[Path]:
-    return [venv / "Scripts" / "python.exe", venv / "bin" / "python"]
-
-
 def qwen_python_candidates() -> list[Path]:
-    candidates: list[Path] = []
-    for env_name in ("RIMAGINATION_QWEN_PYTHON", "BILI_NOTE_QWEN_PYTHON", "DOUYIN_NOTE_QWEN_PYTHON"):
-        if os.environ.get(env_name):
-            candidates.append(Path(os.environ[env_name]).expanduser())
-    for venv in [
-        shared_cache_dir() / "qwen3-asr-venv",
-        Path.home() / ".cache" / "dy-note" / "qwen3-asr-venv",
-        Path.home() / ".cache" / "douyin-note" / "qwen3-asr-venv",
-    ]:
-        candidates.extend(qwen_venv_python_paths(venv))
-    return candidates
+    return [Path(path) for path in asr_utils.qwen_python_candidates(None, include_current=False)]
 
 
 def probe_qwen_python(find_spec: Callable[[str], object | None] = importlib.util.find_spec) -> dict[str, Any]:
@@ -232,6 +226,8 @@ def evaluate_environment(
     edge_cdp_url: str = "http://127.0.0.1:9222",
     api_url: str = "https://api.bilibili.com/x/web-interface/nav",
     timeout: float = 0.7,
+    mlx_probe: Callable[..., dict[str, Any]] | None = None,
+    runtime: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     python = python_status()
     scripts = scripts_status(script_dir)
@@ -244,11 +240,17 @@ def evaluate_environment(
     edge_cdp = edge_check(edge_cdp_url, timeout)
     bilibili_api = api_check(api_url, max(timeout, 1.5))
     qwen = qwen_probe(find_spec)
+    resolved_runtime = runtime if runtime is not None else detect_runtime(find_spec=find_spec)
+    mlx_whisper = (
+        mlx_probe(which, find_spec)
+        if mlx_probe is not None
+        else probe_mlx_whisper(which, find_spec)
+    )
     shared_cache = shared_cache_dir()
 
     core_ok = bool(python["ok"] and scripts["ok"])
     public_route_ok = bool(core_ok and bilibili_api.get("ok"))
-    asr_backend_ok = any(modules[name]["ok"] for name in ASR_MODULES)
+    asr_backend_ok = any(modules[name]["ok"] for name in ASR_MODULES) or bool(mlx_whisper.get("ok"))
     yt_dlp_ok = bool(commands["yt-dlp"]["ok"] or modules["yt_dlp"]["ok"])
 
     capabilities = {
@@ -283,8 +285,13 @@ def evaluate_environment(
             "ok": bool(core_ok and commands["ffmpeg"]["ok"] and (qwen.get("ok") or asr_backend_ok)),
             "needs": ["ffmpeg", "Qwen3-ASR for Chinese or one Whisper-family ASR backend for foreign-language video"],
             "preferred_for_zh": "qwen3-asr",
+            "runtime": resolved_runtime,
             "qwen3_asr": qwen,
-            "asr_backends": {name: modules[name] for name in ASR_MODULES},
+            "mlx_whisper": mlx_whisper,
+            "asr_backends": {
+                **{name: modules[name] for name in ASR_MODULES},
+                "mlx_whisper": mlx_whisper,
+            },
             "yt_dlp_available": yt_dlp_ok,
             "note": "yt-dlp is optional unless Bilibili API audio download fails.",
         },
@@ -322,7 +329,12 @@ def evaluate_environment(
     if core_ok and not qwen.get("ok"):
         recommendations.append("For Chinese videos, run scripts/setup_qwen_asr_env.py once to set up Qwen3-ASR; DyNote and Bili Note will share it.")
     if core_ok and not asr_backend_ok:
-        recommendations.append("Install faster-whisper or openai-whisper when you need foreign-language video transcription.")
+        recommendations.append(
+            RUNTIME_WHISPER_RECOMMENDATIONS.get(
+                (resolved_runtime["platform"], resolved_runtime["device"]),
+                DEFAULT_WHISPER_RECOMMENDATION,
+            )
+        )
     if core_ok and not yt_dlp_ok:
         recommendations.append("Install yt-dlp only if public audio download fails or login cookies are needed.")
     if not modules["pytest"]["ok"]:
@@ -340,7 +352,9 @@ def evaluate_environment(
             "whisper_cache": str(Path.home() / ".cache" / "whisper"),
             "faster_whisper_cache": str(Path.home() / ".cache" / "faster-whisper"),
         },
+        "runtime": resolved_runtime,
         "qwen3_asr": qwen,
+        "mlx_whisper": mlx_whisper,
         "bilibili_api": bilibili_api,
         "capabilities": capabilities,
         "recommendations": recommendations,
@@ -380,11 +394,17 @@ def print_human(report: dict[str, Any]) -> None:
         f"video_targets={'yes' if edge_cdp.get('bilibili_video_target') else 'no'}"
     )
     print(f"- Audio ASR fallback: {mark(capabilities['audio_asr_fallback']['ok'])}")
+    print(f"  Runtime: {report['runtime']['platform']} / {report['runtime']['device']}")
     print(f"  ffmpeg: {mark(report['commands']['ffmpeg']['ok'])}")
     print(f"  Qwen3-ASR for Chinese: {mark(report['qwen3_asr']['ok'])}")
     print(
         "  Whisper-family for foreign languages: "
-        + ", ".join(f"{label}={mark(report['modules'][name]['ok'])}" for name, label in ASR_MODULES.items())
+        + ", ".join(
+            [
+                f"mlx-whisper={mark(report['mlx_whisper']['ok'])}",
+                *(f"{label}={mark(report['modules'][name]['ok'])}" for name, label in ASR_MODULES.items()),
+            ]
+        )
     )
     print(f"  yt-dlp optional: {mark(capabilities['audio_asr_fallback']['yt_dlp_available'])}")
     print(f"- Keyframe visual review: {mark(capabilities['keyframe_visual_review']['ok'])}")
