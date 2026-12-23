@@ -12,6 +12,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.parse
 import urllib.request
@@ -19,9 +20,34 @@ from datetime import datetime, timezone, timedelta
 from pathlib import Path
 
 
+_SCRIPT_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPT_DIR)
+import asr_utils  # noqa: E402
+from asr_utils import (  # noqa: E402
+    ASR_AUTO_PRIORITY,
+    ASR_BACKEND_ALIASES,
+    BACKEND_SPECS,
+    DEFAULT_ASR_CONFIG_PATH,
+    DEFAULT_ASR_MODELS,
+    DEFAULT_MLX_WHISPER_MODEL_ALIASES,
+    DEFAULT_QWEN_MODEL,
+    asr_default_model,
+    find_mlx_whisper_cli,
+    find_qwen_python,
+    is_chinese_language,
+    load_asr_config,
+    mlx_whisper_cli_candidates,
+    mlx_whisper_language,
+    normalize_whisper_language,
+    qwen_python_candidates,
+    qwen_venv_python_paths,
+    resolve_mlx_whisper_model,
+    shared_cache_dir,
+)
+
 BASE = "https://api.bilibili.com"
 TZ = timezone(timedelta(hours=8))
-DEFAULT_QWEN_MODEL = "Qwen/Qwen3-ASR-0.6B"
 MIXIN_KEY_ENC_TAB = [
     46, 47, 18, 2, 53, 8, 23, 32, 15, 50, 10, 31, 58, 3, 45, 35,
     27, 43, 5, 49, 33, 9, 42, 19, 29, 28, 14, 39, 12, 38, 41, 13,
@@ -40,44 +66,26 @@ def configure_stdout() -> None:
 configure_stdout()
 
 
-def is_chinese_language(value: str | None) -> bool:
-    key = (value or "").strip().lower()
-    return key in {"", "zh", "zh-cn", "zh_cn", "cn", "chinese", "mandarin"}
+def detect_runtime() -> dict[str, str]:
+    return asr_utils.detect_runtime(find_spec=importlib.util.find_spec)
 
 
-def qwen_venv_python_paths(venv: Path) -> list[Path]:
-    return [venv / "Scripts" / "python.exe", venv / "bin" / "python"]
+def detect_device(device: str = "auto", backend: str | None = None) -> str:
+    runtime = detect_runtime() if device == "auto" else None
+    return asr_utils.detect_device(
+        device,
+        backend,
+        find_spec=importlib.util.find_spec,
+        runtime=runtime,
+    )
 
 
-def qwen_python_candidates(explicit: str | None = None) -> list[str]:
-    candidates: list[str] = []
-    if explicit:
-        candidates.append(explicit)
-    for env_name in ("RIMAGINATION_QWEN_PYTHON", "BILI_NOTE_QWEN_PYTHON", "DOUYIN_NOTE_QWEN_PYTHON"):
-        if os.environ.get(env_name):
-            candidates.append(os.environ[env_name])
-    shared_cache = Path(os.environ.get("RIMAGINATION_NOTE_CACHE", Path.home() / ".cache" / "rimagination-notes")).expanduser()
-    for venv in [
-        shared_cache / "qwen3-asr-venv",
-        Path.home() / ".cache" / "dy-note" / "qwen3-asr-venv",
-        Path.home() / ".cache" / "douyin-note" / "qwen3-asr-venv",
-    ]:
-        candidates.extend(str(path) for path in qwen_venv_python_paths(venv))
-    candidates.append(sys.executable)
-    return candidates
-
-
-def find_qwen_python(explicit: str | None = None) -> str:
-    for candidate in qwen_python_candidates(explicit):
-        if candidate and Path(candidate).exists():
-            return candidate
-    return explicit or sys.executable
+def mlx_whisper_available(explicit_cli: str | None = None) -> bool:
+    return asr_utils.mlx_whisper_available(explicit_cli, find_spec=importlib.util.find_spec)
 
 
 def qwen_available() -> bool:
-    if importlib.util.find_spec("qwen_asr"):
-        return True
-    return any(Path(candidate).exists() for candidate in qwen_python_candidates(None)[:-1])
+    return asr_utils.qwen_available(find_spec=importlib.util.find_spec)
 
 
 def headers(bvid: str | None = None) -> dict[str, str]:
@@ -187,56 +195,14 @@ def write_bilibili_subtitle_outputs(payload: dict, out_dir: Path, stem: str, lan
 
 
 def resolve_asr_backend(requested: str, language: str = "zh") -> str:
-    aliases = {
-        "whisper": "openai-whisper",
-        "openai": "openai-whisper",
-        "openai-whisper": "openai-whisper",
-        "faster": "faster-whisper",
-        "faster-whisper": "faster-whisper",
-        "funasr": "funasr",
-        "sensevoice": "funasr",
-        "qwen": "qwen3-asr",
-        "qwen3": "qwen3-asr",
-        "qwen3-asr": "qwen3-asr",
-        "auto": "auto",
-    }
-    key = aliases.get((requested or "auto").lower())
-    if not key:
-        raise ValueError(f"Unsupported ASR backend: {requested}")
-    if key != "auto":
-        return key
-    if is_chinese_language(language) and qwen_available():
-        return "qwen3-asr"
-    for module_name, backend in (("faster_whisper", "faster-whisper"), ("whisper", "openai-whisper")):
-        if importlib.util.find_spec(module_name):
-            return backend
-    for module_name, backend in (("funasr", "funasr"),):
-        if importlib.util.find_spec(module_name):
-            return backend
-    if qwen_available():
-        return "qwen3-asr"
-    return "openai-whisper"
-
-
-def asr_default_model(backend: str, asr_model: str | None, whisper_model: str | None) -> str:
-    if asr_model:
-        return asr_model
-    if backend == "qwen3-asr":
-        return DEFAULT_QWEN_MODEL
-    if backend == "funasr":
-        return "iic/SenseVoiceSmall"
-    return whisper_model or "base"
-
-
-def detect_device(device: str) -> str:
-    if device != "auto":
-        return device
-    try:
-        import torch  # type: ignore
-
-        return "cuda" if torch.cuda.is_available() else "cpu"
-    except Exception:
-        return "cpu"
+    return asr_utils.resolve_asr_backend(
+        requested,
+        language,
+        runtime=detect_runtime(),
+        find_spec=importlib.util.find_spec,
+        qwen_check=qwen_available,
+        mlx_check=mlx_whisper_available,
+    )
 
 
 def add_site_packages(paths: list[str] | None) -> None:
@@ -463,7 +429,7 @@ def transcribe_wavs_faster_whisper(
 ) -> list[dict]:
     from faster_whisper import WhisperModel  # type: ignore
 
-    resolved_device = detect_device(device)
+    resolved_device = detect_device(device, backend="faster-whisper")
     resolved_compute = compute_type
     if resolved_compute == "auto":
         resolved_compute = "float16" if resolved_device == "cuda" else "int8"
@@ -533,7 +499,7 @@ def transcribe_wavs_funasr(
 ) -> list[dict]:
     from funasr import AutoModel  # type: ignore
 
-    resolved_device = detect_device(device)
+    resolved_device = detect_device(device, backend="funasr")
     model = AutoModel(model=model_name, vad_model="fsmn-vad", device=resolved_device)
     results = []
     for item in manifest:
@@ -622,6 +588,131 @@ def transcribe_wavs_qwen(
     return results
 
 
+def transcribe_wavs_mlx_whisper(
+    manifest: list[dict],
+    out_dir: Path,
+    model_name: str,
+    language: str,
+    mlx_cli: str | None = None,
+    force: bool = False,
+    config_path: str | Path | None = None,
+    device: str = "auto",
+) -> list[dict]:
+    config = load_asr_config(config_path)
+    resolved_model = resolve_mlx_whisper_model(model_name, config["mlx_whisper_model_aliases"])
+    resolved_language = mlx_whisper_language(language)
+    resolved_device = detect_device(device, backend="mlx-whisper")
+
+    mlx_module = None
+    cli_bin: str | None = None
+    if mlx_cli:
+        runner = "cli"
+        cli_bin = find_mlx_whisper_cli(mlx_cli) or mlx_cli
+    elif importlib.util.find_spec("mlx_whisper"):
+        runner = "python"
+        import mlx_whisper  # type: ignore
+
+        mlx_module = mlx_whisper
+    else:
+        cli_bin = find_mlx_whisper_cli()
+        if not cli_bin:
+            raise RuntimeError(
+                "mlx-whisper is not available. Install it with `uv tool install mlx-whisper` "
+                "or `python -m pip install mlx-whisper`, or pass --mlx-whisper-cli."
+            )
+        runner = "cli"
+
+    results = []
+    for item in manifest:
+        stem = f"p{int(item['page']):02d}_{item['cid']}"
+        txt_path = out_dir / f"{stem}.txt"
+        json_path = out_dir / f"{stem}.json"
+        if txt_path.exists() and json_path.exists() and not force:
+            results.append({**item, "transcript_txt": str(txt_path), "transcript_json": str(json_path)})
+            continue
+
+        if runner == "python":
+            raw_result = mlx_module.transcribe(
+                item["wav"],
+                path_or_hf_repo=resolved_model,
+                language=resolved_language,
+                task="transcribe",
+                verbose=False,
+            )
+        else:
+            assert cli_bin is not None
+            with tempfile.TemporaryDirectory(prefix="mlx_whisper_") as tmp_dir:
+                cmd = [
+                    cli_bin,
+                    str(item["wav"]),
+                    "--model",
+                    resolved_model,
+                    "--output-dir",
+                    tmp_dir,
+                    "--output-name",
+                    stem,
+                    "--output-format",
+                    "json",
+                    "--task",
+                    "transcribe",
+                    "--verbose",
+                    "False",
+                ]
+                if resolved_language:
+                    cmd.extend(["--language", resolved_language])
+                env = os.environ.copy()
+                env.setdefault("PYTHONUTF8", "1")
+                proc = subprocess.run(
+                    cmd,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    env=env,
+                )
+                output_json = Path(tmp_dir) / f"{stem}.json"
+                if proc.returncode != 0:
+                    detail = (proc.stderr or proc.stdout)[-1600:]
+                    raise RuntimeError(f"mlx-whisper failed using {cli_bin}: {detail}")
+                if not output_json.is_file():
+                    detail = (proc.stderr or proc.stdout)[-1600:]
+                    raise RuntimeError(f"mlx-whisper did not produce {output_json.name} using {cli_bin}: {detail}")
+                raw_result = json.loads(output_json.read_text(encoding="utf-8"))
+
+        raw_segments = raw_result.get("segments") if isinstance(raw_result.get("segments"), list) else []
+        segments = []
+        for segment in raw_segments:
+            if not isinstance(segment, dict):
+                continue
+            segments.append(
+                {
+                    "id": segment.get("id"),
+                    "start": segment.get("start"),
+                    "end": segment.get("end"),
+                    "text": str(segment.get("text") or ""),
+                    "avg_logprob": segment.get("avg_logprob"),
+                    "no_speech_prob": segment.get("no_speech_prob"),
+                }
+            )
+        text = str(raw_result.get("text") or "").strip()
+        if not text and segments:
+            text = "".join(segment["text"] for segment in segments).strip()
+        result = {
+            "backend": "mlx-whisper",
+            "model": resolved_model,
+            "device": resolved_device,
+            "runner": runner,
+            "language": raw_result.get("language") or resolved_language or language,
+            "text": text,
+            "segments": segments,
+        }
+        txt_path.write_text(text, encoding="utf-8")
+        json_path.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
+        results.append({**item, "transcript_txt": str(txt_path), "transcript_json": str(json_path)})
+    return results
+
+
 def transcribe_wavs(
     manifest: list[dict],
     out_dir: Path,
@@ -637,6 +728,8 @@ def transcribe_wavs(
     qwen_dtype: str = "auto",
     qwen_max_new_tokens: int = 8192,
     qwen_chunk_seconds: float = 60.0,
+    mlx_whisper_cli: str | None = None,
+    asr_config: str | None = None,
 ) -> list[dict]:
     add_site_packages(site_packages)
     resolved_backend = resolve_asr_backend(backend, language)
@@ -652,6 +745,17 @@ def transcribe_wavs(
             qwen_max_new_tokens,
             qwen_chunk_seconds,
             force,
+        )
+    if resolved_backend == "mlx-whisper":
+        return transcribe_wavs_mlx_whisper(
+            manifest,
+            out_dir,
+            model_name,
+            language,
+            mlx_whisper_cli,
+            force,
+            asr_config,
+            device,
         )
     if resolved_backend == "faster-whisper":
         return transcribe_wavs_faster_whisper(manifest, out_dir, model_name, language, device, compute_type, force)
@@ -972,12 +1076,18 @@ def main() -> int:
     parser.add_argument("--audio-source", choices=["auto", "bilibili-api", "yt-dlp"], default="auto", help="Audio downloader to use")
     parser.add_argument("--cookies-from-browser", help="Browser name for yt-dlp cookies, e.g. chrome or edge")
     parser.add_argument("--transcribe", action="store_true", help="Run local ASR on selected WAV files")
-    parser.add_argument("--asr-backend", default="auto", help="'auto', 'qwen3-asr', 'faster-whisper', 'funasr', or 'openai-whisper'")
-    parser.add_argument("--asr-model", help="ASR model name; defaults depend on backend")
+    parser.add_argument(
+        "--asr-backend",
+        default="auto",
+        help="'auto', 'qwen3-asr', 'mlx-whisper', 'faster-whisper', 'funasr', or 'openai-whisper'",
+    )
+    parser.add_argument("--asr-model", help="ASR model name; defaults come from scripts/asr_defaults.json and optional overrides")
+    parser.add_argument("--asr-config", help="Optional JSON file overriding default ASR models and mlx-whisper aliases")
     parser.add_argument("--asr-device", default="auto", help="'auto', 'cpu', 'cuda', or backend-specific device")
     parser.add_argument("--asr-compute-type", default="auto", help="faster-whisper compute type, e.g. float16, int8")
     parser.add_argument("--asr-language", default="zh", help="ASR language code")
     parser.add_argument("--asr-site-packages", action="append", default=[], help="Extra site-packages path for ASR imports; can repeat")
+    parser.add_argument("--mlx-whisper-cli", help="Path to standalone mlx_whisper executable")
     parser.add_argument("--qwen-python", help="Python executable for the shared qwen-asr environment")
     parser.add_argument("--qwen-device-map", default="auto", help="Qwen device_map: auto, cuda:0, cpu, etc.")
     parser.add_argument("--qwen-dtype", default="auto", help="Qwen dtype: auto, bfloat16, float16, float32.")
@@ -1024,7 +1134,7 @@ def main() -> int:
             site_packages.append(args.whisper_site_packages)
         add_site_packages(site_packages)
         backend = resolve_asr_backend(args.asr_backend, args.asr_language)
-        model_name = asr_default_model(backend, args.asr_model, args.whisper_model)
+        model_name = asr_default_model(backend, args.asr_model, args.whisper_model, config_path=args.asr_config)
         transcript_results = transcribe_wavs(
             manifest,
             out_dir,
@@ -1040,6 +1150,8 @@ def main() -> int:
             args.qwen_dtype,
             args.qwen_max_new_tokens,
             args.qwen_chunk_seconds,
+            args.mlx_whisper_cli,
+            args.asr_config,
         )
 
     comments = None

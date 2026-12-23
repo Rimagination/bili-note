@@ -94,13 +94,13 @@ python scripts/check_environment.py
 | Basic extraction | Python 3.10+ and access to Bilibili |
 | Browser AI subtitles | Signed-in Chrome with `web-access` or a dedicated Edge instance with remote debugging |
 | Chinese speech | FFmpeg and a shared Qwen3-ASR environment |
-| Other languages | FFmpeg and Whisper or faster-whisper |
+| Other languages | FFmpeg and `mlx-whisper` (recommended on Apple Silicon Mac), `faster-whisper`, or `openai-whisper` |
 | Download fallback | yt-dlp |
 | Visual review | FFmpeg, accessible video stream and a vision model |
 
 Bili Note and DyNote reuse models and the Qwen3-ASR environment under `%USERPROFILE%\.cache\rimagination-notes`. Missing optional dependencies disable the corresponding path.
 
-Public and browser AI subtitles take priority. When transcription is needed, Chinese or unspecified languages default to Qwen3-ASR. Other languages favor Whisper. Override with `--asr-backend qwen3-asr` or `--asr-backend faster-whisper`.
+Public and browser AI subtitles take priority. When transcription is needed, Chinese or unspecified languages default to Qwen3-ASR. On Apple Silicon Macs, `mlx-whisper` is selected automatically when installed; other platforms keep the `faster-whisper` and `openai-whisper` order. Override with `--asr-backend qwen3-asr`, `--asr-backend mlx-whisper`, or `--asr-backend faster-whisper`. Default model names and `mlx-whisper` short-name aliases live in `scripts/asr_defaults.json` and can be overridden via `~/.cache/rimagination-notes/asr_config.json` or `--asr-config`.
 
 ## Sparse subtitles
 
@@ -136,7 +136,7 @@ Install `websocket-client` with `python -m pip install websocket-client`. Select
 
 ## Credits and license
 
-Thanks to [LINUX DO](https://linux.do/) for feedback. [Bilibili](https://www.bilibili.com/) provides the source content. Optional tools include [yt-dlp](https://github.com/yt-dlp/yt-dlp), [FFmpeg](https://ffmpeg.org/), [Qwen3-ASR](https://huggingface.co/Qwen/Qwen3-ASR-0.6B), [OpenAI Whisper](https://github.com/openai/whisper), [faster-whisper](https://github.com/SYSTRAN/faster-whisper) and [FunASR](https://github.com/modelscope/FunASR).
+Thanks to [LINUX DO](https://linux.do/) for feedback. [Bilibili](https://www.bilibili.com/) provides the source content. Optional tools include [yt-dlp](https://github.com/yt-dlp/yt-dlp), [FFmpeg](https://ffmpeg.org/), [Qwen3-ASR](https://huggingface.co/Qwen/Qwen3-ASR-0.6B), [OpenAI Whisper](https://github.com/openai/whisper), [faster-whisper](https://github.com/SYSTRAN/faster-whisper), `mlx-whisper` (optional on Apple Silicon Mac) and [FunASR](https://github.com/modelscope/FunASR).
 
 MIT License. See `LICENSE`.
 

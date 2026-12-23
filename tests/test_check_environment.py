@@ -124,3 +124,73 @@ def test_evaluate_environment_marks_public_route_unavailable_when_bilibili_api_f
     assert report["capabilities"]["core"]["ok"]
     assert not report["capabilities"]["public_subtitles_comments_archive"]["ok"]
     assert any("Bilibili public APIs" in item for item in report["recommendations"])
+
+
+def test_evaluate_environment_detects_mlx_whisper_cli():
+    module = load_module()
+
+    report = module.evaluate_environment(
+        script_dir=ROOT / "scripts",
+        which=lambda name: {
+            "ffmpeg": "/opt/homebrew/bin/ffmpeg",
+            "mlx_whisper": "/Users/test/.local/bin/mlx_whisper",
+        }.get(name),
+        find_spec=lambda name: None,
+        web_check=lambda cdp_url, timeout: {"ok": False, "reachable": False, "target_count": 0, "url": cdp_url},
+        edge_check=lambda cdp_url, timeout: {"ok": False, "reachable": False, "target_count": 0, "bilibili_video_target": False, "url": cdp_url},
+        api_check=lambda api_url, timeout: {"ok": True, "reachable": True, "url": api_url, "code": 0},
+        qwen_probe=lambda find_spec: {"ok": False, "python": None},
+        runtime={"platform": "darwin", "device": "mps"},
+    )
+
+    assert report["runtime"] == {"platform": "darwin", "device": "mps"}
+    assert report["capabilities"]["audio_asr_fallback"]["runtime"] == {"platform": "darwin", "device": "mps"}
+    assert report["mlx_whisper"]["ok"] is True
+    assert report["mlx_whisper"]["source"] == "cli"
+    assert report["mlx_whisper"]["path"] == "/Users/test/.local/bin/mlx_whisper"
+    assert report["mlx_whisper"]["supported_devices"] == ["mps"]
+    assert report["capabilities"]["audio_asr_fallback"]["ok"] is True
+    assert report["capabilities"]["audio_asr_fallback"]["asr_backends"]["mlx_whisper"]["ok"] is True
+
+
+def test_evaluate_environment_detects_mlx_whisper_python_module():
+    module = load_module()
+
+    report = module.evaluate_environment(
+        script_dir=ROOT / "scripts",
+        which=lambda name: "/opt/homebrew/bin/ffmpeg" if name == "ffmpeg" else None,
+        find_spec=lambda name: object() if name == "mlx_whisper" else None,
+        web_check=lambda cdp_url, timeout: {"ok": False, "reachable": False, "target_count": 0, "url": cdp_url},
+        edge_check=lambda cdp_url, timeout: {"ok": False, "reachable": False, "target_count": 0, "bilibili_video_target": False, "url": cdp_url},
+        api_check=lambda api_url, timeout: {"ok": True, "reachable": True, "url": api_url, "code": 0},
+        qwen_probe=lambda find_spec: {"ok": False, "python": None},
+        runtime={"platform": "darwin", "device": "mps"},
+    )
+
+    assert report["mlx_whisper"]["ok"] is True
+    assert report["mlx_whisper"]["source"] == "python-module"
+    assert report["capabilities"]["audio_asr_fallback"]["ok"] is True
+
+
+def test_evaluate_environment_mlx_whisper_recommendations_by_runtime():
+    module = load_module()
+
+    common = dict(
+        script_dir=ROOT / "scripts",
+        which=lambda name: None,
+        find_spec=lambda name: None,
+        web_check=lambda cdp_url, timeout: {"ok": False, "reachable": False, "target_count": 0, "url": cdp_url},
+        edge_check=lambda cdp_url, timeout: {"ok": False, "reachable": False, "target_count": 0, "bilibili_video_target": False, "url": cdp_url},
+        api_check=lambda api_url, timeout: {"ok": True, "reachable": True, "url": api_url, "code": 0},
+        qwen_probe=lambda find_spec: {"ok": False, "python": None},
+    )
+
+    mps_report = module.evaluate_environment(**common, runtime={"platform": "darwin", "device": "mps"})
+    assert mps_report["runtime"] == {"platform": "darwin", "device": "mps"}
+    assert any("mlx-whisper" in item and "uv tool install mlx-whisper" in item for item in mps_report["recommendations"])
+
+    cuda_report = module.evaluate_environment(**common, runtime={"platform": "linux", "device": "cuda"})
+    assert "Install faster-whisper or openai-whisper when you need foreign-language video transcription." in cuda_report["recommendations"]
+
+    cpu_report = module.evaluate_environment(**common, runtime={"platform": "windows", "device": "cpu"})
+    assert "Install faster-whisper or openai-whisper when you need foreign-language video transcription." in cpu_report["recommendations"]

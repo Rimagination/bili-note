@@ -121,13 +121,13 @@ python scripts/check_environment.py
 | 基础提取 | Python 3.10+、B 站网络访问 |
 | 网页 AI 字幕 | 已登录的 Chrome + `web-access`，或远程调试的 Edge |
 | 中文转写 | `ffmpeg`、共享 Qwen3-ASR 环境 |
-| 外语转写 | `ffmpeg`、Whisper / faster-whisper |
+| 外语转写 | `ffmpeg`、`mlx-whisper`（Apple Silicon Mac 推荐）/ `faster-whisper` / `openai-whisper` |
 | 下载兜底 | `yt-dlp` |
 | 关键帧理解 | `ffmpeg`、可访问的视频流、视觉模型 |
 
 Bili Note 与 DyNote 会复用 `%USERPROFILE%\.cache\rimagination-notes` 下的模型和 Qwen3-ASR 环境。普通使用无需安装全部增强依赖，环境缺失时会跳过对应路线并说明覆盖范围。
 
-默认策略：B 站公开视频优先走公开字幕和网页 AI 字幕；确实需要音频转写时，中文或未指定语言的视频优先 Qwen3-ASR，明确是外语视频时优先 Whisper 系后端。需要手动指定时，可以用 `--asr-backend qwen3-asr` 或 `--asr-backend faster-whisper`。
+默认策略：B 站公开视频优先走公开字幕和网页 AI 字幕；确实需要音频转写时，中文或未指定语言的视频优先 Qwen3-ASR，Apple Silicon Mac 上若已安装 `mlx-whisper` 会优先用于 Whisper 路线，其他平台沿用 `faster-whisper` / `openai-whisper`。需要手动指定时，可以用 `--asr-backend qwen3-asr`、`--asr-backend mlx-whisper` 或 `--asr-backend faster-whisper`。各后端默认模型与 `mlx-whisper` 短名映射集中在 `scripts/asr_defaults.json`，也可通过共享缓存下的 `asr_config.json` 或 `--asr-config` 覆盖。
 
 ## 字幕很少怎么办
 
@@ -190,7 +190,7 @@ Bili Note 的设计和实现参考、依托了这些主要项目与生态：
 - [yt-dlp](https://github.com/yt-dlp/yt-dlp)：可选音频下载兜底。
 - [FFmpeg](https://ffmpeg.org/)：可选音频转码。
 - [Qwen3-ASR](https://huggingface.co/Qwen/Qwen3-ASR-0.6B)：可选中文本地自动语音识别后端。
-- [OpenAI Whisper](https://github.com/openai/whisper)、[faster-whisper](https://github.com/SYSTRAN/faster-whisper)、[FunASR](https://github.com/modelscope/FunASR)：可选外语视频转写后端。
+- [OpenAI Whisper](https://github.com/openai/whisper)、[faster-whisper](https://github.com/SYSTRAN/faster-whisper)、`mlx-whisper`（Apple Silicon Mac 可选）、[FunASR](https://github.com/modelscope/FunASR)：可选外语视频转写后端。
 
 ## 许可证
 

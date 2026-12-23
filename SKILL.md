@@ -220,10 +220,18 @@ Edge 路线：
 
 ### 6. 音频转写兜底
 
-只有在字幕和网页 AI 字幕都不可用时才用本地自动语音识别。长视频不要默认全量转写，除非用户明确要求。中文或未指定语言默认 `--asr-backend auto` 会优先共享 Qwen3-ASR；明确外语视频时用 Whisper 系后端。
+只有在字幕和网页 AI 字幕都不可用时才用本地自动语音识别。长视频不要默认全量转写，除非用户明确要求。中文或未指定语言默认 `--asr-backend auto` 会优先共享 Qwen3-ASR；Apple Silicon Mac 上若已安装 `mlx-whisper`（Python 模块或独立 CLI，如 `uv tool install mlx-whisper`），`auto` 会优先选择 `mlx-whisper` 作为 Whisper 路线；其他平台沿用 `faster-whisper` / `openai-whisper`。
+
+各后端默认模型与 `mlx-whisper` 短名映射（如 `turbo`、`base`、`small`、`large-v3`）集中配置在 `scripts/asr_defaults.json`，按优先级支持 `~/.cache/rimagination-notes/asr_config.json`、`RIMAGINATION_ASR_CONFIG` / `BILI_NOTE_ASR_CONFIG`、`--asr-config`、对应环境变量和 `--asr-model` 覆盖。
 
 ```powershell
 & $py "$skill\scripts\extract_bilibili.py" "BVxxxx" --out ".\tmp_bili_extract" --parts "1,10,38" --download-audio --transcribe --asr-backend auto --asr-model base
+```
+
+Apple Silicon Mac 可显式指定 `mlx-whisper`（独立安装的可执行文件可用 `--mlx-whisper-cli` 指定）：
+
+```bash
+python3 "$skill/scripts/extract_bilibili.py" "BVxxxx" --out "./tmp_bili_extract" --parts "1,10,38" --download-audio --transcribe --asr-backend mlx-whisper --asr-model turbo
 ```
 
 首次使用 Qwen3-ASR 前先安装共享环境：
@@ -379,7 +387,9 @@ Get-Content -Encoding UTF8 "D:\knowledge\知识库\Rag技术\原始材料\BVxxxx
 - `scripts/setup_qwen_asr_env.py`：创建/更新共享的 Qwen3-ASR Python 环境。
 - `scripts/run_qwen_asr.py`：调用 Qwen3-ASR-0.6B，可按 chunk 分段避免显存溢出。
 - `scripts/run_bili_note.py`：一键运行视频/图文提取、评论、归档和证据索引流程。
-- `scripts/extract_bilibili.py`：元数据、字幕探测、普通字幕、音频、音频转写、评论抓取。
+- `scripts/asr_utils.py`：统一 `(platform, device)` 运行环境探测（`cuda`/`mps`/`cpu`）、ASR 后端注册与默认模型配置加载。
+- `scripts/asr_defaults.json`：集中配置各 ASR 后端默认模型与 `mlx-whisper` 短名映射。
+- `scripts/extract_bilibili.py`：元数据、字幕探测、普通字幕、音频、音频转写（含 `mlx-whisper`）、评论抓取。
 - `scripts/extract_bilibili_opus.py`：B站图文/动态正文、图片、代码块和图文评论抓取。
 - `scripts/fetch_browser_ai_subtitles.py`：通过已登录网页播放器下载 B站 AI 字幕。
 - `scripts/edge_cdp.py`：连接 Edge 远程调试页面的可选 CDP 适配器。
